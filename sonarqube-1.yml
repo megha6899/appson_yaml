@@ -1,0 +1,105 @@
+trigger: none
+
+pool:
+  name: Default   # Windows Self-Hosted Agent
+
+stages:
+############################################
+# BUILD STAGE (SonarQube + Build)
+############################################
+- stage: Build
+  displayName: "Build React App"
+  jobs:
+    - job: BuildJob
+      displayName: "Build & Upload"
+      steps:
+
+        # -----------------------------
+        # USE NODE
+        # -----------------------------
+        - task: NodeTool@0
+          displayName: "Use Node 16"
+          inputs:
+            versionSource: 'spec'
+            versionSpec: '16.x'
+            checkLatest: true
+
+        # -----------------------------
+        # SONARQUBE: PREPARE
+        # -----------------------------
+        - task: SonarQubePrepare@5
+          displayName: "Prepare SonarQube Analysis"
+          inputs:
+            SonarQube: 'sonarsc'
+            scannerMode: 'CLI'
+            configMode: 'manual'
+            cliProjectKey: 'react-app'
+            cliProjectName: 'React App'
+            cliSources: '.'
+            extraProperties: |
+              sonar.exclusions=**/node_modules/**,**/*.test.js
+
+        # -----------------------------
+        # BUILD APPLICATION
+        # -----------------------------
+        - task: PowerShell@2
+          displayName: "Build Application"
+          inputs:
+            targetType: inline
+            script: |
+              npm install
+              npm run build
+
+        # -----------------------------
+        # SONARQUBE: ANALYZE
+        # -----------------------------
+        - task: SonarQubeAnalyze@5
+          displayName: "Run SonarQube Analysis"
+
+        # -----------------------------
+        # SONARQUBE: QUALITY GATE
+        # -----------------------------
+        - task: SonarQubePublish@5
+          displayName: "Publish SonarQube Quality Gate Result"
+          inputs:
+            pollingTimeoutSec: '300'
+
+        # -----------------------------
+        # CREATE ZIP
+        # -----------------------------
+        - task: ArchiveFiles@2
+          displayName: "Create build.zip"
+          inputs:
+            rootFolderOrFile: '$(System.DefaultWorkingDirectory)/build'
+            includeRootFolder: false
+            archiveType: zip
+            archiveFile: '$(Build.ArtifactStagingDirectory)/build.zip'
+            replaceExistingArchive: true
+
+        # -----------------------------
+        # UPLOAD TO BLOB
+        # -----------------------------
+        - task: AzureCLI@2
+          displayName: "Upload ZIP to Blob Storage"
+          inputs:
+            azureSubscription: "sc"
+            scriptType: ps
+            scriptLocation: inlineScript
+            inlineScript: |
+              az storage blob upload `
+                --auth-mode login `
+                --account-name todomystorage `
+                --container-name todomystorage `
+                --file "$(Build.ArtifactStagingDirectory)/build.zip" `
+                --name build.zip `
+                --overwrite true
+
+        # -----------------------------
+        # PUBLISH ARTIFACT
+        # -----------------------------
+        - task: PublishBuildArtifacts@1
+          displayName: "Publish Artifact"
+          inputs:
+            PathtoPublish: '$(Build.ArtifactStagingDirectory)/build.zip'
+            ArtifactName: artifact
+            publishLocation: Container
